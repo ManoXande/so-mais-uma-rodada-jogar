@@ -17,11 +17,14 @@ label{display:grid;gap:4px;font-weight:bold}
 input{font:inherit;width:100%;padding:10px;border:2px solid #14160F;background:#fff;color:#14160F;border-radius:0}
 button{font:inherit;font-weight:bold;padding:12px;border:2px solid #14160F;background:#FFB52E;color:#14160F;cursor:pointer}
 button:disabled{opacity:.6;cursor:wait}
+[hidden]{display:none}
+#abrindo{color:#EDE7D3;font-weight:bold}
 :focus-visible{outline:3px solid #2F6B4A;outline-offset:2px}
 p{margin:0;min-height:1.4em;color:#9B1C1C;font-weight:bold}
 </style>
 </head>
 <body>
+<div id="abrindo" role="status" hidden>Abrindo o jogo…</div>
 <form id="entrada">
 <h1>Só Mais Uma Rodada</h1>
 <div class="corpo">
@@ -32,13 +35,15 @@ p{margin:0;min-height:1.4em;color:#9B1C1C;font-weight:bold}
 </div>
 </form>
 <script type="module">
-const D = {"sal":"DmHUJuuLReHqkSdZnFpgeA==","voltas":1000000,"portas":["l9oiypdrubXz9V9wWRBRNhZeD82izEcwrjH5P+LFqGroESoEb8TZUzL+WvuHXRJOvmWxvAnBSVhgq8MLgfRs2cXjbSR9aiAmbteHB19hBfp68KVuLxrcycKLqqlxdemedIzWxGfKvjHNttPoN0U9C+qvzkdkuSCSc/IClS1P","JgVkTFADBhM8GCWNVYVstH4ZOsEtnIn27byK6lJXmJMMuSLl4zwMmRqyWFwjpKk0IrsLun/2kmnAA82xsizZ1FWqg4cqnGmoHdS6nWoMRVRsq1Os46wBYIFqS6CxzGYtLzf3qZ6UpdaEVgFjXROLu7caqHy/Wl9Nx6bKZFV3"],"versao":"46a6a03e61d4"}, SESSAO = 'smur-entrada';
+// Fica guardada a chave tirada da senha, nunca a senha. Ela só abre este jogo.
+const LEMBRA = 'smur-entrada';
 const el = (id) => document.getElementById(id), bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const abre = async (chave, x) => new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: x.subarray(0, 12) }, chave, x.subarray(12)));
+const aes = (x) => crypto.subtle.importKey('raw', x, 'AES-GCM', false, ['decrypt']);
 
-// Cada pessoa tem a sua gaveta: no mesmo navegador, a carreira de um não encosta na do outro.
-function gaveta(P) {
-  const S = Storage.prototype, { getItem, setItem, removeItem } = S, meu = (s) => s === localStorage;
+// Roda dentro do jogo, antes dele. Cada pessoa tem a sua gaveta: no mesmo navegador, a carreira de um não encosta na do outro.
+function gaveta(nome, LEMBRA) {
+  const P = `${nome}/`, S = Storage.prototype, { getItem, setItem, removeItem } = S, meu = (s) => s === localStorage;
   S.getItem = function (k) { return getItem.call(this, meu(this) ? P + k : k); };
   S.setItem = function (k, v) { return setItem.call(this, meu(this) ? P + k : k, v); };
   S.removeItem = function (k) { return removeItem.call(this, meu(this) ? P + k : k); };
@@ -47,37 +52,67 @@ function gaveta(P) {
     e.stopImmediatePropagation();
     if (e.key.startsWith(P)) window.dispatchEvent(new StorageEvent('storage', { key: e.key.slice(P.length), oldValue: e.oldValue, newValue: e.newValue, url: e.url }));
   });
+  // a saída mora nas Opções do jogo, na aba Carreiras
+  new MutationObserver(() => {
+    const onde = document.querySelector('.carreiras'); if (!onde || onde.querySelector('.conta-da-pagina')) return;
+    const linha = document.createElement('div'), quem = document.createElement('span'), sair = document.createElement('button');
+    linha.className = 'conta-da-pagina'; linha.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px';
+    quem.textContent = `Conectado como ${nome[0].toUpperCase()}${nome.slice(1)}`;
+    sair.type = 'button'; sair.className = 'chave'; sair.style.paddingInline = '12px'; sair.textContent = 'Sair ou trocar de usuário';
+    sair.onclick = () => { removeItem.call(localStorage, LEMBRA); location.reload(); };
+    linha.append(quem, sair); onde.prepend(linha);
+  }).observe(document, { childList: true, subtree: true });
 }
 
-async function jogar({ nome, chave }) {
-  const r = await fetch(`jogo.bin?v=${D.versao}`); if (!r.ok) throw new Error('rede');
-  const k = await crypto.subtle.importKey('raw', bytes(chave), 'AES-GCM', false, ['decrypt']);
-  const zip = await abre(k, new Uint8Array(await r.arrayBuffer()));
-  const html = await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
-  const antes = `<script>(${gaveta})(${JSON.stringify(`${nome}/`)})<\/script>`;
-  document.open(); document.write(html.replace('<head>', () => `<head>${antes}`)); document.close();
-}
+const baixar = async () => {
+  const r = await fetch('jogo.dat', { cache: 'no-cache' }); if (!r.ok) throw new Error('rede');
+  const x = new Uint8Array(await r.arrayBuffer()), n = new DataView(x.buffer).getUint32(0);
+  return { ...JSON.parse(new TextDecoder().decode(x.subarray(4, 4 + n))), jogo: x.subarray(4 + n) };
+};
+let vindo = null;
+const pacote = () => (vindo ??= baixar().catch((e) => { vindo = null; throw e; }));
 
-async function conferir(usuario, senha) {
-  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(`${usuario.trim().toLowerCase()}\0${senha}`), 'PBKDF2', false, ['deriveKey']);
-  const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(D.sal), iterations: D.voltas }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+/** A chave de quem está entrando, tirada do nome e da senha. */
+async function tirarChave(D, usuario, senha) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(`${usuario.trim().toLowerCase()}\0${senha}`), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(D.sal), iterations: D.voltas }, base, 256));
+}
+/** Quem é, ou null se a chave não abre porta nenhuma. */
+async function achar(D, chave) {
+  const k = await aes(chave);
   for (const p of D.portas) try { const x = JSON.parse(new TextDecoder().decode(await abre(k, bytes(p)))); return { nome: x.nome.trim(), chave: x.chave }; } catch { /* a porta é de outra pessoa */ }
   return null;
 }
+async function jogar(D, { nome, chave }) {
+  const zip = await abre(await aes(bytes(chave)), D.jogo);
+  const html = await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const antes = `<script>(${gaveta})(${JSON.stringify(nome)},${JSON.stringify(LEMBRA)})<\/script>`;
+  document.open(); document.write(html.replace('<head>', () => `<head>${antes}`)); document.close();
+}
 
+const SEM_REDE = 'O jogo não abriu. Confira a internet e tente de novo.';
 el('entrada').addEventListener('submit', async (e) => {
   e.preventDefault(); const b = el('entrar'); b.disabled = true; b.textContent = 'Abrindo…'; el('recado').textContent = '';
   try {
-    const quem = await conferir(el('usuario').value, el('senha').value);
-    if (quem) { try { sessionStorage.setItem(SESSAO, JSON.stringify(quem)); } catch { /* sem sessão: pede a senha de novo ao recarregar */ } await jogar(quem); return; }
+    const D = await pacote(), chave = await tirarChave(D, el('usuario').value, el('senha').value), quem = await achar(D, chave);
+    if (quem) { try { localStorage.setItem(LEMBRA, btoa(String.fromCharCode(...chave))); } catch { /* sem armazenamento: pede a senha na próxima vez */ } await jogar(D, quem); return; }
     el('recado').textContent = 'Usuário ou senha errados.'; el('senha').select();
-  } catch { el('recado').textContent = 'O jogo não abriu. Confira a internet e tente de novo.'; }
+  } catch { el('recado').textContent = SEM_REDE; }
   b.disabled = false; b.textContent = 'Entrar';
 });
 
-// Recarregar a página não pede a senha de novo; fechar a aba pede.
-let guardada = null; try { guardada = JSON.parse(sessionStorage.getItem(SESSAO)); } catch { /* sem sessão */ }
-if (guardada) jogar(guardada).catch(() => sessionStorage.removeItem(SESSAO));
+let lembrada = null; try { sessionStorage.removeItem(LEMBRA); lembrada = localStorage.getItem(LEMBRA); } catch { /* sem armazenamento */ }
+if (!lembrada) pacote().catch(() => { /* tenta de novo ao entrar */ });
+else {
+  el('entrada').hidden = true; el('abrindo').hidden = false; let recado = SEM_REDE;
+  try {
+    const D = await pacote(), quem = await achar(D, bytes(lembrada));
+    if (quem) await jogar(D, quem);
+    else { localStorage.removeItem(LEMBRA); recado = 'A senha mudou. Entre de novo.'; }
+    if (quem) recado = '';
+  } catch { /* sem rede: o login continua guardado, e recarregar tenta de novo */ }
+  if (recado) { el('abrindo').hidden = true; el('entrada').hidden = false; el('recado').textContent = recado; }
+}
 </script>
 </body>
 </html>
