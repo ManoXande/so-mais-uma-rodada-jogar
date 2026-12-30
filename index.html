@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pt-BR" style="background-color:#2F6B4A">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -28,6 +28,8 @@ p{margin:0;min-height:1.4em;color:#9B1C1C;font-weight:bold}
 </style>
 </head>
 <body>
+<!-- A faixa do relógio no iPhone: a mesma tira do jogo. O Safari guarda a cor do alto enquanto este elemento existir. Não trocar, não esconder, e nunca com menos de 11 pontos de altura. -->
+<div id="cor-do-topo" aria-hidden="true" style="position:fixed;z-index:2147483647;top:0;left:0;right:0;height:12px;pointer-events:none;background-color:#2F6B4A;-webkit-background-clip:text;background-clip:text"></div>
 <div id="abrindo" role="status" hidden>Abrindo o jogo…</div>
 <form id="entrada">
 <h1>Só Mais Uma Rodada</h1>
@@ -99,7 +101,13 @@ el('entrada').addEventListener('submit', async (e) => {
   e.preventDefault(); const b = el('entrar'); b.disabled = true; b.textContent = 'Abrindo…'; el('recado').textContent = '';
   try {
     const D = await pacote(), chave = await tirarChave(D, el('usuario').value, el('senha').value), quem = await achar(D, chave);
-    if (quem) { try { localStorage.setItem(LEMBRA, btoa(String.fromCharCode(...chave))); } catch { /* sem armazenamento: pede a senha na próxima vez */ } await jogar(D, quem); return; }
+    if (quem) {
+      const k = btoa(String.fromCharCode(...chave)); let guardou = false;
+      try { localStorage.setItem(LEMBRA, k); guardou = localStorage.getItem(LEMBRA) === k; } catch { /* sem armazenamento: pede a senha na próxima vez */ }
+      // Digitar conta como toque, e depois dele o Safari não escolhe mais a cor do alto: o jogo abre numa página limpa. Sem a chave guardada, recarregar pediria a senha sem fim.
+      if (guardou) location.reload(); else await jogar(D, quem);
+      return;
+    }
     el('recado').textContent = 'Usuário ou senha errados.'; el('senha').select();
   } catch { el('recado').textContent = SEM_REDE; }
   b.disabled = false; b.textContent = 'Entrar';
